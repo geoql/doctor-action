@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+      - run: node --test scripts/
+
+  actionlint:
+    name: actionlint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install actionlint
+        run: bash <(curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash)
+      # shellcheck is preinstalled on ubuntu-latest; actionlint runs it on every run: block.
+      - name: Lint workflows
+        run: ./actionlint -color -shellcheck="$(command -v shellcheck)"
+
+  self-test:
+    name: Self-test (uses ./)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Run the action on the Vue fixture
+        id: doctor
+        uses: ./
+        with:
+          framework: vue
+          working-directory: tests/fixtures/vue-app
+          fail-on: none
+          push: 'false'
+      - name: Assert outputs
+        env:
+          SCORE: ${{ steps.doctor.outputs.score }}
+          FINDINGS: ${{ steps.doctor.outputs.findings-count }}
+          EXIT_CODE: ${{ steps.doctor.outputs.exit-code }}
+        run: |
+          echo "score=$SCORE findings-count=$FINDINGS exit-code=$EXIT_CODE"
+          if ! [[ "$SCORE" =~ ^[0-9]+$ ]] || [ "$SCORE" -gt 100 ]; then
+            echo "::error::score output is missing or not 0-100: '$SCORE'"
+            exit 1
+          fi
+          if ! [[ "$FINDINGS" =~ ^[0-9]+$ ]]; then
+            echo "::error::findings-count output is missing or not a number: '$FINDINGS'"
+            exit 1
+          fi
+          if [ "$EXIT_CODE" != "0" ]; then
+            echo "::error::expected exit-code 0 with fail-on: none, got '$EXIT_CODE'"
+            exit 1
+          fi
