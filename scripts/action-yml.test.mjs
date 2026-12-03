@@ -46,3 +46,36 @@ test('Run doctor exports the PR number as GITHUB_PR_NUMBER (the CLI push reads i
     /^\s+GITHUB_PR_NUMBER: \$\{\{ github\.event\.pull_request\.number \}\}$/m,
   );
 });
+
+test('push input defaults to auto', () => {
+  assert.match(actionYml, /\n  push:\n(?:    .*\n)*?    default: 'auto'\n/);
+});
+
+test('Plan push reads the OIDC request env and the resolved CLI version', () => {
+  const s = step('Plan push');
+  assert.match(s, /id: push-plan/);
+  assert.match(s, /scripts\/push-plan\.mjs/);
+  assert.match(s, /INPUT_PUSH: \$\{\{ inputs\.push \}\}/);
+  assert.match(s, /RESOLVED_VERSION: \$\{\{ steps\.resolve\.outputs\.resolved \}\}/);
+});
+
+test('the older-CLI OIDC token is requested right before Run doctor and only for that path', () => {
+  const s = step('Request OIDC token for an older CLI');
+  assert.match(s, /if: steps\.push-plan\.outputs\.auth == 'oidc-legacy'/);
+  assert.match(s, /core\.getIDToken\(process\.env\.AUDIENCE\)/);
+  assert.match(s, /core\.setSecret\(token\)/);
+  const order = ['- name: Plan push', '- name: Request OIDC token for an older CLI', '- name: Run doctor'].map((n) =>
+    actionYml.indexOf(n),
+  );
+  assert.ok(order[0] < order[1] && order[1] < order[2]);
+});
+
+test('Run doctor pushes on the push plan, not on the api-key alone', () => {
+  const s = step('Run doctor');
+  assert.match(s, /PUSH: \$\{\{ steps\.push-plan\.outputs\.push \}\}/);
+  assert.match(s, /PUSH_AUTH: \$\{\{ steps\.push-plan\.outputs\.auth \}\}/);
+  assert.match(s, /OIDC_TOKEN: \$\{\{ steps\.oidc-legacy\.outputs\.token \}\}/);
+  assert.match(s, /if \[ "\$PUSH" = "true" \]; then/);
+  assert.match(s, /oidc-legacy\) export DOCTOR_API_KEY="\$OIDC_TOKEN"; push_args\+=\(--api-key "\$OIDC_TOKEN"\) ;;/);
+  assert.doesNotMatch(s, /\[ -n "\$INPUT_API_KEY" \]/);
+});

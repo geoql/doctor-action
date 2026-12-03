@@ -56,9 +56,13 @@ inputs:
     required: false
     default: '.'
   api-key:
-    description: 'the-doctor.report API key (doc_…). When set, the score and findings are pushed to your dashboard. Pass via secrets, never inline.'
+    description: 'the-doctor.report API key (doc_…). When set, the score and findings are pushed to your dashboard. Pass via secrets, never inline. Optional with keyless push (see push).'
     required: false
     default: ''
+  push:
+    description: "Push to the-doctor.report: auto | true | false. auto pushes when api-key is set or the job has permissions: id-token: write (keyless push with a GitHub OIDC token through the the-doctor.report GitHub App). true always passes --push, so the CLI explains a missing credential. false never pushes."
+    required: false
+    default: 'auto'
   project:
     description: 'Project slug for the-doctor.report dashboard. Defaults to the GitHub owner/repo.'
     required: false
@@ -84,7 +88,7 @@ inputs:
     required: false
     default: 'true'
   commit-status:
-    description: "Post a commit status named doctor/<framework> (plus :<working-directory> for a non-root project) with the gate result and the score. Covers pushes to the default branch, where no PR comment is posted. Set to 'true' to enable. The token needs statuses: write."
+    description: "Post a commit status named doctor/<framework> (plus :<working-directory> for a non-root project) with the gate result and the score. Covers pushes to the default branch, where no PR comment is posted. Set to 'true' to enable. The token needs statuses: write. Skipped when the push returns a the-doctor.report check run with the same name."
     required: false
     default: 'false'
 
@@ -233,6 +237,34 @@ runs:
         ARGS_FILE: ${{ runner.temp }}/geoql-doctor-args
       run: node "$GITHUB_ACTION_PATH/scripts/doctor-args.mjs" "$ARGS_FILE"
 
+    # Pick the push credential: the api-key, else a GitHub OIDC token when the
+    # job has id-token: write. GitHub sets ACTIONS_ID_TOKEN_REQUEST_* only then.
+    - name: Plan push
+      id: push-plan
+      shell: bash
+      env:
+        INPUT_PUSH: ${{ inputs.push }}
+        INPUT_PUSH_MODE: ${{ inputs.push-mode }}
+        INPUT_PUSH_URL: ${{ inputs.push-url }}
+        INPUT_API_KEY: ${{ inputs.api-key }}
+        INPUT_FRAMEWORK: ${{ inputs.framework }}
+        RESOLVED_VERSION: ${{ steps.resolve.outputs.resolved }}
+      run: node "$GITHUB_ACTION_PATH/scripts/push-plan.mjs"
+
+    # CLIs without keyless push: fetch the OIDC token here, as late as
+    # possible (it is short-lived), and pass it on the api-key path.
+    - name: Request OIDC token for an older CLI
+      id: oidc-legacy
+      if: steps.push-plan.outputs.auth == 'oidc-legacy'
+      uses: actions/github-script@v9
+      env:
+        AUDIENCE: ${{ steps.push-plan.outputs.audience }}
+      with:
+        script: |
+          const token = await core.getIDToken(process.env.AUDIENCE);
+          core.setSecret(token);
+          core.setOutput('token', token);
+
     - name: Run doctor
       id: doctor
       shell: bash
@@ -245,6 +277,9 @@ runs:
         # CLIs >= the DOCTOR_API_KEY release read the key from here; --api-key
         # below stays for older CLIs (the flag wins when both are set).
         DOCTOR_API_KEY: ${{ inputs.api-key }}
+        PUSH: ${{ steps.push-plan.outputs.push }}
+        PUSH_AUTH: ${{ steps.push-plan.outputs.auth }}
+        OIDC_TOKEN: ${{ steps.oidc-legacy.outputs.token }}
         # The CLI push reads the PR number from here; empty outside PRs.
         GITHUB_PR_NUMBER: ${{ github.event.pull_request.number }}
         INPUT_PROJECT: ${{ inputs.project }}
@@ -275,12 +310,17 @@ runs:
 
         # v2 push mode: the CLI handles the privacy-stripped findings push
         # internally (rule IDs, severities, locations, message templates — never
-        # source code or file contents). Only added when push-mode is "full" AND
-        # an api-key is set; the legacy "score" mode keeps the curl-based step
-        # below and the CLI does no network I/O.
+        # source code or file contents). The Plan push step decides: push-mode
+        # "full" plus an api-key or a GitHub OIDC token (id-token: write). With
+        # auth "oidc" the CLI fetches the token itself right before the POST.
+        # The legacy "score" mode keeps the curl-based step below.
         push_args=()
-        if [ "$INPUT_PUSH_MODE" = "full" ] && [ -n "$INPUT_API_KEY" ]; then
-          push_args+=(--push --push-url "$INPUT_PUSH_URL" --api-key "$INPUT_API_KEY" --push-project "$INPUT_PROJECT")
+        if [ "$PUSH" = "true" ]; then
+          push_args+=(--push --push-url "$INPUT_PUSH_URL" --push-project "$INPUT_PROJECT")
+          case "$PUSH_AUTH" in
+            api-key) push_args+=(--api-key "$INPUT_API_KEY") ;;
+            oidc-legacy) export DOCTOR_API_KEY="$OIDC_TOKEN"; push_args+=(--api-key "$OIDC_TOKEN") ;;
+          esac
           # Monorepo: a non-root working-directory becomes the workspace tag so
           # multiple apps in one repo keep separate score series per project.
           if [ -n "$INPUT_WORKING_DIRECTORY" ] && [ "$INPUT_WORKING_DIRECTORY" != "." ]; then

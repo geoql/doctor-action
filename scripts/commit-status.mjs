@@ -64,6 +64,13 @@ export function statusSha(context) {
  * @param {{ github: any, context: any, core: any, report: any, gateCode: string, warningExitCode?: string, framework: string, workingDirectory?: string }} input
  */
 export async function run({ github, context, core, report, gateCode, warningExitCode, framework, workingDirectory }) {
+  // The push got a check run with the same name back from the-doctor.report:
+  // a second status would duplicate it.
+  const checkRunUrl = report?.push?.checkRunUrl;
+  if (checkRunUrl) {
+    core.info(`Skipping the commit status: the-doctor.report posted a check run (${checkRunUrl}).`);
+    return;
+  }
   const status = buildCommitStatus({ report, gateCode, warningExitCode, framework, workingDirectory });
   const { owner, repo } = context.repo;
   const targetUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;

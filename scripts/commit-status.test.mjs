@@ -114,3 +114,15 @@ test('run warns, without failing, when the token cannot post statuses', async ()
     assert.match(f.logs.warning[0], /statuses: write/);
   }
 });
+
+test('run skips the status when the-doctor.report posted a check run for this push', async () => {
+  const calls = [];
+  const f = fakes(async (args) => {
+    calls.push(args);
+  });
+  const report = { ...REPORT, push: { checkRunUrl: 'https://github.com/geoql/app/runs/9' } };
+  await run({ ...f, report, gateCode: '0', framework: 'vue' });
+  assert.deepEqual(calls, []);
+  assert.equal(f.logs.info.length, 1);
+  assert.match(f.logs.info[0], /https:\/\/github\.com\/geoql\/app\/runs\/9/);
+});

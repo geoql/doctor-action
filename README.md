@@ -108,6 +108,32 @@ jobs:
 
 The push runs even when the gate fails, so a regression still lands on your trend chart.
 
+### Keyless push with GitHub OIDC (no secret)
+
+In your [the-doctor.report](https://app.the-doctor.report) dashboard, open **Settings → Integrations**, click **Add repositories**, and install the the-doctor.report GitHub App on the repositories you pick. Then give the job `id-token: write` and drop the secret. With the default `push: auto`, the action pushes with a short-lived GitHub OIDC token whenever there is no `api-key` and the job can request one.
+
+```yaml
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # keyless push to the-doctor.report
+    steps:
+      - uses: actions/checkout@v7
+      - uses: geoql/doctor-action@v2
+        with:
+          framework: nuxt
+```
+
+- The token audience is the origin of `push-url` (`https://app.the-doctor.report` by default; the dashboard accepts only that audience). The token is never logged.
+- The first push creates the dashboard project for the repository. `project` (default `owner/repo`) must match the repository on a keyless push.
+- An `api-key` always wins over OIDC.
+- vue-doctor 1.12.0 / nuxt-doctor 1.13.0 and later fetch the token themselves, right before the push. With an older CLI the action fetches the token just before the audit and passes it as the API key; check runs on pull requests then need the newer CLI.
+- When the dashboard posts a check run for the push, the action skips its own `commit-status` (same `doctor/<framework>` name), so you do not get two signals. With the app installed, `pr-comment: 'false'` is the recommended setting.
+- Pull requests from forks cannot get `id-token: write`, so they do not push.
+- `push: 'true'` always passes `--push` and warns when no credential exists; `push: 'false'` turns the push off.
+
 ### Scope pull requests to the change
 
 Set `scope` to report and gate only part of a pull request. The action compares the PR head with its base, so base-branch commits the PR does not contain are never counted.
@@ -238,6 +264,7 @@ jobs:
 | `working-directory` | `.` | Directory to run the audit in (the project root). |
 | `api-key` | `''` | the-doctor.report API key (`doc_…`). When set, results push to your dashboard. Pass via secrets, never inline. The doctor step also exports it as `DOCTOR_API_KEY`. |
 | `project` | `${{ github.repository }}` | Project slug for the dashboard. Defaults to the GitHub `owner/repo`. |
+| `push` | `auto` | `auto` pushes when `api-key` is set or the job has `id-token: write` (keyless GitHub OIDC push). `true` always passes `--push`. `false` never pushes. See [Keyless push](#keyless-push-with-github-oidc-no-secret). |
 | `push-mode` | `full` | How to push: `full` (CLI streams privacy-stripped findings in one call) or `score` (action posts only the score via curl). |
 | `push-url` | `https://app.the-doctor.report/api/v1/findings` | Findings endpoint, used when `push-mode` is `full`. Override for self-hosted. |
 
@@ -261,7 +288,7 @@ Every run also writes a job summary (`$GITHUB_STEP_SUMMARY`) with the score, cou
 
 The action picks the CLI to run. If the project has `@geoql/vue-doctor` or `@geoql/nuxt-doctor` installed (in `dependencies` or `devDependencies`, at the working directory or a parent up to the repo root), it runs that copy through the project's package manager (pnpm, yarn, bun, or npm, detected from `packageManager` or the lockfile). Otherwise it resolves an exact version from the npm registry (an explicit `version`, the declared range, or latest), installs it into a toolchain directory, and caches that directory keyed by the resolved version. It then runs the audit once and writes JSON (driving the outputs and the gate exit code) and SARIF (for Code Scanning) from that one run. This needs `@geoql/vue-doctor` 1.9.0 or `@geoql/nuxt-doctor` 1.10.0 or later (`--sarif-output`). With an older CLI, the action runs the audit a second time to get SARIF. When `pr-comment` is `true` on a pull request, it maps each finding to its position in the PR diff and posts the findings as one batched review (inline comments on changed lines) plus a single sticky summary comment that it creates once and updates in place on every later run, located via a hidden `<!-- doctor-action:<framework>:<working-directory> -->` marker (for example `<!-- doctor-action:nuxt:apps/web -->`, or `<!-- doctor-action:vue:. -->` at the repo root). Comments from v2.1.1 and earlier carry the old `<!-- geoql-doctor-report -->` marker. Only a job at the repo root adopts such a comment, and it rewrites the comment with its new marker, so a single-job repo keeps updating its existing comment and two jobs never share one.
 
-When `api-key` is set, results flow to [the-doctor.report](https://app.the-doctor.report). With `push-mode: full` (the default), the CLI streams privacy-stripped findings to `https://app.the-doctor.report/api/v1/findings` in a single call. The payload carries rule IDs, severities, file paths, line and column numbers, and message templates only. On pull requests the action also passes the PR number (`GITHUB_PR_NUMBER`), so the dashboard links each run to its PR. No source code, no file contents, no secrets. With `push-mode: score`, the action falls back to a curl-based score-only POST to `https://app.the-doctor.report/api/v1/score`.
+When `api-key` is set, or the job has `id-token: write` (keyless OIDC push), results flow to [the-doctor.report](https://app.the-doctor.report). With `push-mode: full` (the default), the CLI streams privacy-stripped findings to `https://app.the-doctor.report/api/v1/findings` in a single call. The payload carries rule IDs, severities, file paths, line and column numbers, and message templates only. On pull requests the action also passes the PR number (`GITHUB_PR_NUMBER`), so the dashboard links each run to its PR. No source code, no file contents, no secrets. With `push-mode: score`, the action falls back to a curl-based score-only POST to `https://app.the-doctor.report/api/v1/score`.
 
 With a non-full `scope` on a pull request, the action passes `--scope <scope> --base <ref>`. The ref is the first parent of the merge-ref checkout, or `merge-base(base, head)` when the PR head is checked out. With the deprecated `diff: 'true'`, the action passes `--changed-files-from` with the same ref (CLI 1.5.0 or later), or falls back to `--diff` if the base commit cannot be resolved. `baseline` maps to `--baseline` and `warning-exit-code` to `--warning-exit-code`.
 
