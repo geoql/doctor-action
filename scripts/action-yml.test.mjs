@@ -21,8 +21,10 @@ test('Run doctor exports the api-key input as DOCTOR_API_KEY', () => {
   );
 });
 
-test('Run doctor keeps passing --api-key for CLIs that predate DOCTOR_API_KEY', () => {
-  assert.match(step('Run doctor'), /--api-key "\$INPUT_API_KEY"/);
+test('R2-L10: Run doctor passes --api-key only when the plan says the CLI predates DOCTOR_API_KEY', () => {
+  const s = step('Run doctor');
+  assert.match(s, /KEY_ARGV: \$\{\{ steps\.push-plan\.outputs\.key-argv \}\}/);
+  assert.match(s, /api-key\) if \[ "\$KEY_ARGV" = "true" \]; then push_args\+=\(--api-key "\$INPUT_API_KEY"\); fi ;;/);
 });
 
 test('commit-status input defaults to off', () => {
@@ -61,7 +63,7 @@ test('Plan push reads the OIDC request env and the resolved CLI version', () => 
 
 test('the older-CLI OIDC token is requested right before Run doctor and only for that path', () => {
   const s = step('Request OIDC token for an older CLI');
-  assert.match(s, /if: steps\.push-plan\.outputs\.auth == 'oidc-legacy'/);
+  assert.match(s, /if: steps\.push-plan\.outputs\.auth == 'oidc-legacy' && steps\.eligibility\.outputs\.push != 'false'/);
   assert.match(s, /core\.getIDToken\(process\.env\.AUDIENCE\)/);
   assert.match(s, /core\.setSecret\(token\)/);
   const order = ['- name: Plan push', '- name: Request OIDC token for an older CLI', '- name: Run doctor'].map((n) =>
@@ -72,10 +74,37 @@ test('the older-CLI OIDC token is requested right before Run doctor and only for
 
 test('Run doctor pushes on the push plan, not on the api-key alone', () => {
   const s = step('Run doctor');
-  assert.match(s, /PUSH: \$\{\{ steps\.push-plan\.outputs\.push \}\}/);
+  assert.ok(
+    s.includes(
+      "PUSH: ${{ steps.push-plan.outputs.preflight == 'true' && (steps.eligibility.outputs.push == 'true' && 'true' || 'false') || steps.push-plan.outputs.push }}",
+    ),
+    'PUSH must fail closed when the preflight ran',
+  );
   assert.match(s, /PUSH_AUTH: \$\{\{ steps\.push-plan\.outputs\.auth \}\}/);
   assert.match(s, /OIDC_TOKEN: \$\{\{ steps\.oidc-legacy\.outputs\.token \}\}/);
   assert.match(s, /if \[ "\$PUSH" = "true" \]; then/);
-  assert.match(s, /oidc-legacy\) export DOCTOR_API_KEY="\$OIDC_TOKEN"; push_args\+=\(--api-key "\$OIDC_TOKEN"\) ;;/);
+  assert.match(
+    s,
+    /oidc-legacy\)\n\s+export DOCTOR_API_KEY="\$OIDC_TOKEN"\n\s+if \[ "\$KEY_ARGV" = "true" \]; then push_args\+=\(--api-key "\$OIDC_TOKEN"\); fi\n\s+;;/,
+  );
   assert.doesNotMatch(s, /\[ -n "\$INPUT_API_KEY" \]/);
+});
+
+test('R2-L9: push: auto with OIDC runs the eligibility preflight before the token and the audit', () => {
+  const s = step('Check push eligibility');
+  assert.match(s, /id: eligibility/);
+  assert.match(s, /if: steps\.push-plan\.outputs\.preflight == 'true'/);
+  assert.match(s, /scripts', 'push-eligibility\.mjs'/);
+  assert.match(s, /AUDIENCE: \$\{\{ steps\.push-plan\.outputs\.audience \}\}/);
+  assert.match(s, /PUSH_URL: \$\{\{ inputs\.push-url \}\}/);
+  const order = ['- name: Plan push', '- name: Check push eligibility', '- name: Request OIDC token for an older CLI', '- name: Run doctor'].map(
+    (n) => actionYml.indexOf(n),
+  );
+  assert.ok(order.every((v, i) => v !== -1 && (i === 0 || order[i - 1] < v)));
+});
+
+test('R2-L10: the legacy score push keeps the api-key off the curl argv', () => {
+  const s = step('Push score to the-doctor.report');
+  assert.doesNotMatch(s, /-H "x-api-key: \$INPUT_API_KEY"/);
+  assert.match(s, /-H @"\$header_file"/);
 });

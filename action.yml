@@ -60,7 +60,7 @@ inputs:
     required: false
     default: ''
   push:
-    description: "Push to the-doctor.report: auto | true | false. auto pushes when api-key is set or the job has permissions: id-token: write (keyless push with a GitHub OIDC token through the the-doctor.report GitHub App). true always passes --push, so the CLI explains a missing credential. false never pushes."
+    description: "Push to the-doctor.report: auto | true | false. auto pushes when api-key is set, or when the job has permissions: id-token: write AND the dashboard confirms the repository is installed and connected in the the-doctor.report GitHub App (a preflight that sends no findings). true always passes --push, so the CLI explains a missing credential. false never pushes."
     required: false
     default: 'auto'
   project:
@@ -251,11 +251,33 @@ runs:
         RESOLVED_VERSION: ${{ steps.resolve.outputs.resolved }}
       run: node "$GITHUB_ACTION_PATH/scripts/push-plan.mjs"
 
+    # push: auto + OIDC: id-token: write alone is not consent (a job may have it
+    # for cloud deploys). Ask the server, with a fresh token and no body, whether
+    # the repository is in a linked GitHub App installation. Not eligible ->
+    # push=false and one notice; the job result does not change.
+    - name: Check push eligibility
+      id: eligibility
+      if: steps.push-plan.outputs.preflight == 'true'
+      uses: actions/github-script@v9
+      env:
+        AUDIENCE: ${{ steps.push-plan.outputs.audience }}
+        PUSH_URL: ${{ inputs.push-url }}
+        ACTION_PATH: ${{ github.action_path }}
+      with:
+        script: |
+          const { pathToFileURL } = require('node:url');
+          const path = require('node:path');
+          const modUrl = pathToFileURL(
+            path.join(process.env.ACTION_PATH, 'scripts', 'push-eligibility.mjs'),
+          ).href;
+          const { run } = await import(modUrl);
+          await run({ core, pushUrl: process.env.PUSH_URL, audience: process.env.AUDIENCE });
+
     # CLIs without keyless push: fetch the OIDC token here, as late as
     # possible (it is short-lived), and pass it on the api-key path.
     - name: Request OIDC token for an older CLI
       id: oidc-legacy
-      if: steps.push-plan.outputs.auth == 'oidc-legacy'
+      if: steps.push-plan.outputs.auth == 'oidc-legacy' && steps.eligibility.outputs.push != 'false'
       uses: actions/github-script@v9
       env:
         AUDIENCE: ${{ steps.push-plan.outputs.audience }}
@@ -275,9 +297,12 @@ runs:
         INPUT_PUSH_URL: ${{ inputs.push-url }}
         INPUT_API_KEY: ${{ inputs.api-key }}
         # CLIs >= the DOCTOR_API_KEY release read the key from here; --api-key
-        # below stays for older CLIs (the flag wins when both are set).
+        # is added below only for older CLIs (KEY_ARGV).
         DOCTOR_API_KEY: ${{ inputs.api-key }}
-        PUSH: ${{ steps.push-plan.outputs.push }}
+        # Fail closed: with a preflight, push only on an explicit eligible answer.
+        PUSH: ${{ steps.push-plan.outputs.preflight == 'true' && (steps.eligibility.outputs.push == 'true' && 'true' || 'false') || steps.push-plan.outputs.push }}
+        # true only for a CLI that predates DOCTOR_API_KEY (argv shows in ps).
+        KEY_ARGV: ${{ steps.push-plan.outputs.key-argv }}
         PUSH_AUTH: ${{ steps.push-plan.outputs.auth }}
         OIDC_TOKEN: ${{ steps.oidc-legacy.outputs.token }}
         # The CLI push reads the PR number from here; empty outside PRs.
@@ -317,9 +342,14 @@ runs:
         push_args=()
         if [ "$PUSH" = "true" ]; then
           push_args+=(--push --push-url "$INPUT_PUSH_URL" --push-project "$INPUT_PROJECT")
+          # The credential travels in DOCTOR_API_KEY (env). --api-key on argv only
+          # for a CLI that predates DOCTOR_API_KEY (R2-L10).
           case "$PUSH_AUTH" in
-            api-key) push_args+=(--api-key "$INPUT_API_KEY") ;;
-            oidc-legacy) export DOCTOR_API_KEY="$OIDC_TOKEN"; push_args+=(--api-key "$OIDC_TOKEN") ;;
+            api-key) if [ "$KEY_ARGV" = "true" ]; then push_args+=(--api-key "$INPUT_API_KEY"); fi ;;
+            oidc-legacy)
+              export DOCTOR_API_KEY="$OIDC_TOKEN"
+              if [ "$KEY_ARGV" = "true" ]; then push_args+=(--api-key "$OIDC_TOKEN"); fi
+              ;;
           esac
           # Monorepo: a non-root working-directory becomes the workspace tag so
           # multiple apps in one repo keep separate score series per project.
@@ -410,11 +440,16 @@ runs:
           }
           + (if $prNumber != "" then { prNumber: ($prNumber | tonumber) } else {} end)')
 
+        # The key goes in a 0600 header file, not on curl's argv (R2-L10).
+        header_file=$(mktemp)
+        chmod 600 "$header_file"
+        printf 'x-api-key: %s\n' "$INPUT_API_KEY" > "$header_file"
         status=$(curl -sS -o /tmp/doctor-push.json -w '%{http_code}' \
           -X POST 'https://app.the-doctor.report/api/v1/score' \
           -H 'content-type: application/json' \
-          -H "x-api-key: $INPUT_API_KEY" \
+          -H @"$header_file" \
           --data "$payload")
+        rm -f "$header_file"
 
         if [ "$status" -ge 200 ] && [ "$status" -lt 300 ]; then
           echo "::notice::Pushed score $score to the-doctor.report (project: $INPUT_PROJECT)."

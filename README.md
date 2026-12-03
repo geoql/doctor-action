@@ -110,7 +110,7 @@ The push runs even when the gate fails, so a regression still lands on your tren
 
 ### Keyless push with GitHub OIDC (no secret)
 
-In your [the-doctor.report](https://app.the-doctor.report) dashboard, open **Settings → Integrations**, click **Add repositories**, and install the the-doctor.report GitHub App on the repositories you pick. Then give the job `id-token: write` and drop the secret. With the default `push: auto`, the action pushes with a short-lived GitHub OIDC token whenever there is no `api-key` and the job can request one.
+In your [the-doctor.report](https://app.the-doctor.report) dashboard, open **Settings → Integrations**, click **Add repositories**, and install the the-doctor.report GitHub App on the repositories you pick. Then give the job `id-token: write` and drop the secret. With the default `push: auto`, `id-token: write` alone is not consent: a job can have it for a cloud deploy. So the action first asks the dashboard, with a fresh OIDC token and no findings, whether the repository is installed and connected (`GET /api/v1/github/push-eligibility`). It pushes only when the answer is yes. Otherwise it prints one notice, sends no findings, and the job result does not change. `push: 'true'` skips this check and always pushes.
 
 ```yaml
 jobs:
@@ -130,6 +130,7 @@ jobs:
 - The first push creates the dashboard project for the repository. `project` (default `owner/repo`) must match the repository on a keyless push.
 - An `api-key` always wins over OIDC.
 - vue-doctor 1.12.0 / nuxt-doctor 1.13.0 and later fetch the token themselves, right before the push. With an older CLI the action fetches the token just before the audit and passes it as the API key; check runs on pull requests then need the newer CLI.
+- Credentials stay off the command line. The action gives the CLI the API key (or, for an older CLI, the OIDC token) in the `DOCTOR_API_KEY` environment variable. Residual risk: a CLI older than vue-doctor 1.10.0 / nuxt-doctor 1.11.0, or a version the action cannot read (for example `workspace:`), does not read `DOCTOR_API_KEY`, so the action also passes `--api-key` on argv. Other processes on the runner can see argv (`ps`, `/proc/*/cmdline`), which matters on shared self-hosted runners. Upgrade the CLI to remove it. The legacy `push-mode: score` curl step reads the key from a 0600 header file, not argv.
 - Check runs exist for keyless pushes only (an `api-key` push never gets one). When the dashboard queues a check run for a push to a branch, the action skips its own `commit-status` (same `doctor/<framework>` name), so you do not get two signals. On a pull request the action still posts the commit status: the dashboard skips a queued check run when the PR head has moved past the pushed commit. With the app installed, `pr-comment: 'false'` is the recommended setting.
 - On a keyless pull-request push the dashboard takes the branch and the PR number from the token. PR runs do not change the default-branch score, trend or leaderboard.
 - Push errors print the dashboard's code and a fix, for example `linker_lacks_repo_access` (reconnect the app with an account that can read the repository), `auto_create_limit`, `project_conflict` or `plan_limit_private_projects`. A push error never fails the job.
@@ -266,7 +267,7 @@ jobs:
 | `working-directory` | `.` | Directory to run the audit in (the project root). |
 | `api-key` | `''` | the-doctor.report API key (`doc_…`). When set, results push to your dashboard. Pass via secrets, never inline. The doctor step also exports it as `DOCTOR_API_KEY`. |
 | `project` | `${{ github.repository }}` | Project slug for the dashboard. Defaults to the GitHub `owner/repo`. |
-| `push` | `auto` | `auto` pushes when `api-key` is set or the job has `id-token: write` (keyless GitHub OIDC push). `true` always passes `--push`. `false` never pushes. See [Keyless push](#keyless-push-with-github-oidc-no-secret). |
+| `push` | `auto` | `auto` pushes when `api-key` is set, or when the job has `id-token: write` AND the dashboard confirms the repository is installed and connected (preflight, no findings sent). `true` always passes `--push`. `false` never pushes. See [Keyless push](#keyless-push-with-github-oidc-no-secret). |
 | `push-mode` | `full` | How to push: `full` (CLI streams privacy-stripped findings in one call) or `score` (action posts only the score via curl). |
 | `push-url` | `https://app.the-doctor.report/api/v1/findings` | Findings endpoint, used when `push-mode` is `full`. Override for self-hosted. |
 
