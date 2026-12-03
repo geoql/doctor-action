@@ -64,10 +64,12 @@ export function statusSha(context) {
  * @param {{ github: any, context: any, core: any, report: any, gateCode: string, warningExitCode?: string, framework: string, workingDirectory?: string }} input
  */
 export async function run({ github, context, core, report, gateCode, warningExitCode, framework, workingDirectory }) {
-  // The push got a check run with the same name back from the-doctor.report:
-  // a second status would duplicate it.
+  // The push got a queued check run with the same name back from
+  // the-doctor.report (OIDC pushes only): a second status would duplicate it.
+  // Not on a pull request: there the server still skips the queued check run
+  // when the PR head has moved, so the status stays as the signal.
   const checkRunUrl = report?.push?.checkRunUrl;
-  if (checkRunUrl) {
+  if (checkRunUrl && !context.payload?.pull_request) {
     core.info(`Skipping the commit status: the-doctor.report posted a check run (${checkRunUrl}).`);
     return;
   }

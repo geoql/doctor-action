@@ -88,7 +88,7 @@ inputs:
     required: false
     default: 'true'
   commit-status:
-    description: "Post a commit status named doctor/<framework> (plus :<working-directory> for a non-root project) with the gate result and the score. Covers pushes to the default branch, where no PR comment is posted. Set to 'true' to enable. The token needs statuses: write. Skipped when the push returns a the-doctor.report check run with the same name."
+    description: "Post a commit status named doctor/<framework> (plus :<working-directory> for a non-root project) with the gate result and the score. Covers pushes to the default branch, where no PR comment is posted. Set to 'true' to enable. The token needs statuses: write. Skipped on non-PR events when the keyless push returns a queued the-doctor.report check run with the same name; still posted on pull requests, where the server may skip that check run."
     required: false
     default: 'false'
 

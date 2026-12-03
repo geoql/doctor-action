@@ -126,3 +126,16 @@ test('run skips the status when the-doctor.report posted a check run for this pu
   assert.equal(f.logs.info.length, 1);
   assert.match(f.logs.info[0], /https:\/\/github\.com\/geoql\/app\/runs\/9/);
 });
+
+test('run still posts the status on a pull request: a queued check run can be skipped when the PR head moves', async () => {
+  const calls = [];
+  const f = fakes(async (args) => {
+    calls.push(args);
+  });
+  f.context.payload = { pull_request: { head: { sha: 'head1' } } };
+  const report = { ...REPORT, push: { checkRunUrl: 'https://github.com/geoql/app/commit/head1/checks' } };
+  await run({ ...f, report, gateCode: '0', framework: 'vue' });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].sha, 'head1');
+  assert.equal(calls[0].state, 'success');
+});

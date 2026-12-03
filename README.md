@@ -130,7 +130,9 @@ jobs:
 - The first push creates the dashboard project for the repository. `project` (default `owner/repo`) must match the repository on a keyless push.
 - An `api-key` always wins over OIDC.
 - vue-doctor 1.12.0 / nuxt-doctor 1.13.0 and later fetch the token themselves, right before the push. With an older CLI the action fetches the token just before the audit and passes it as the API key; check runs on pull requests then need the newer CLI.
-- When the dashboard posts a check run for the push, the action skips its own `commit-status` (same `doctor/<framework>` name), so you do not get two signals. With the app installed, `pr-comment: 'false'` is the recommended setting.
+- Check runs exist for keyless pushes only (an `api-key` push never gets one). When the dashboard queues a check run for a push to a branch, the action skips its own `commit-status` (same `doctor/<framework>` name), so you do not get two signals. On a pull request the action still posts the commit status: the dashboard skips a queued check run when the PR head has moved past the pushed commit. With the app installed, `pr-comment: 'false'` is the recommended setting.
+- On a keyless pull-request push the dashboard takes the branch and the PR number from the token. PR runs do not change the default-branch score, trend or leaderboard.
+- Push errors print the dashboard's code and a fix, for example `linker_lacks_repo_access` (reconnect the app with an account that can read the repository), `auto_create_limit`, `project_conflict` or `plan_limit_private_projects`. A push error never fails the job.
 - Pull requests from forks cannot get `id-token: write`, so they do not push.
 - `push: 'true'` always passes `--push` and warns when no credential exists; `push: 'false'` turns the push off.
 
