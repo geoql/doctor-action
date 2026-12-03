@@ -189,6 +189,33 @@ The CLI rejects a baseline (exit 2) that came from a run with different finding 
 
 `warning-exit-code` makes a run that finds warnings but no errors exit with that code (2-255) instead of 0 or 1. The `exit-code` output carries it, so a later step can treat "passed with warnings" differently. The job still fails on that code; add `continue-on-error: true` to the step if warnings must not fail the job. The input is ignored with `fail-on: none`.
 
+### Commit status on every push
+
+Set `commit-status: 'true'` to post a commit status with the gate result and the score. A push to the default branch gets no PR comment, so the status is its only signal. The job needs `statuses: write`.
+
+```yaml
+permissions:
+  contents: read
+  statuses: write
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: geoql/doctor-action@v2
+        with:
+          framework: nuxt
+          working-directory: apps/web
+          commit-status: 'true'
+```
+
+- Context: `doctor/<framework>`, plus `:<working-directory>` when it is not the repo root (here `doctor/nuxt:apps/web`).
+- State: `success` when the gate passes, `failure` when it fails (or on the `warning-exit-code`), `error` when doctor did not finish.
+- Description: `Passed: score 87/100 · 1 error, 2 warn, 1 info` (or `Gate failed:` / `Warnings:`).
+- On a pull request the status goes on the PR head commit. It links to the workflow run.
+- Without `statuses: write` the step logs a warning and the job result does not change.
+
 ## Inputs
 
 | Input | Default | Description |
@@ -206,7 +233,8 @@ The CLI rejects a baseline (exit 2) that came from a run with different finding 
 | `pr-comment` | `false` | On a PR, post inline review comments + a sticky summary comment. |
 | `comment-mode` | `both` | What to post when `pr-comment` is on: `summary` \| `review` \| `both`. |
 | `comment-on-clean` | `true` | Create a summary comment on a clean scan. `false` skips it; an existing comment is still updated. |
-| `token` | `${{ github.token }}` | Token used to post PR comments. Needs `pull-requests: write`. |
+| `commit-status` | `false` | Post a commit status `doctor/<framework>[:<working-directory>]` with the gate result and score. Needs `statuses: write`. See [Commit status](#commit-status-on-every-push). |
+| `token` | `${{ github.token }}` | Token used to post PR comments and the commit status. Needs `pull-requests: write` (comments) and `statuses: write` (`commit-status`). |
 | `working-directory` | `.` | Directory to run the audit in (the project root). |
 | `api-key` | `''` | the-doctor.report API key (`doc_…`). When set, results push to your dashboard. Pass via secrets, never inline. The doctor step also exports it as `DOCTOR_API_KEY`. |
 | `project` | `${{ github.repository }}` | Project slug for the dashboard. Defaults to the GitHub `owner/repo`. |

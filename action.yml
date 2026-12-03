@@ -72,7 +72,7 @@ inputs:
     required: false
     default: 'https://app.the-doctor.report/api/v1/findings'
   token:
-    description: 'GitHub token used to post PR review comments and the sticky summary. Needs pull-requests: write. Defaults to the workflow token.'
+    description: 'GitHub token used to post PR review comments, the sticky summary and the commit status. Needs pull-requests: write (comments) and statuses: write (commit-status). Defaults to the workflow token.'
     required: false
     default: ${{ github.token }}
   comment-mode:
@@ -83,6 +83,10 @@ inputs:
     description: "When pr-comment is enabled, whether to create a summary comment when the scan finds no issues. Set to 'false' to only comment when there is something to fix. An existing summary comment is still updated."
     required: false
     default: 'true'
+  commit-status:
+    description: "Post a commit status named doctor/<framework> (plus :<working-directory> for a non-root project) with the gate result and the score. Covers pushes to the default branch, where no PR comment is posted. Set to 'true' to enable. The token needs statuses: write."
+    required: false
+    default: 'false'
 
 outputs:
   score:
@@ -423,6 +427,49 @@ runs:
             workingDirectory: process.env.WORKING_DIRECTORY || '.',
             framework: process.env.FRAMEWORK,
             commentOnClean: process.env.COMMENT_ON_CLEAN !== 'false',
+          });
+
+    # Commit status: the gate result + score on the commit itself, so a push
+    # to the default branch (no PR comment) still gets a signal. Reads the
+    # report from disk; no event text is interpolated into the script.
+    - name: Post commit status
+      if: ${{ always() && inputs.commit-status == 'true' && steps.doctor.outcome != 'skipped' && inputs.token != '' }}
+      uses: actions/github-script@v9
+      env:
+        REPORT_PATH: ${{ inputs.working-directory }}/doctor-report.json
+        GATE_CODE: ${{ steps.doctor.outputs.gate-code }}
+        WARNING_EXIT_CODE: ${{ inputs.warning-exit-code }}
+        WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        FRAMEWORK: ${{ inputs.framework }}
+        ACTION_PATH: ${{ github.action_path }}
+      with:
+        github-token: ${{ inputs.token }}
+        script: |
+          const { readFileSync } = require('node:fs');
+          const { pathToFileURL } = require('node:url');
+          const path = require('node:path');
+
+          let report = null;
+          try {
+            report = JSON.parse(readFileSync(process.env.REPORT_PATH, 'utf8'));
+          } catch {
+            report = null;
+          }
+
+          const modUrl = pathToFileURL(
+            path.join(process.env.ACTION_PATH, 'scripts', 'commit-status.mjs'),
+          ).href;
+          const { run } = await import(modUrl);
+
+          await run({
+            github,
+            context,
+            core,
+            report,
+            gateCode: process.env.GATE_CODE || '',
+            warningExitCode: process.env.WARNING_EXIT_CODE || '',
+            framework: process.env.FRAMEWORK,
+            workingDirectory: process.env.WORKING_DIRECTORY || '.',
           });
 
     # Gate LAST so the score push + PR comment always run first, even on a
