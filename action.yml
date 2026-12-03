@@ -245,6 +245,8 @@ runs:
         # CLIs >= the DOCTOR_API_KEY release read the key from here; --api-key
         # below stays for older CLIs (the flag wins when both are set).
         DOCTOR_API_KEY: ${{ inputs.api-key }}
+        # The CLI push reads the PR number from here; empty outside PRs.
+        GITHUB_PR_NUMBER: ${{ github.event.pull_request.number }}
         INPUT_PROJECT: ${{ inputs.project }}
         INPUT_WORKING_DIRECTORY: ${{ inputs.working-directory }}
         ARGS_FILE: ${{ runner.temp }}/geoql-doctor-args

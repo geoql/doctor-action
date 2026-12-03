@@ -39,3 +39,10 @@ test('Post commit status is opt-in, runs after a failing gate, and loads commit-
     'the status must be posted before the gate fails the job',
   );
 });
+
+test('Run doctor exports the PR number as GITHUB_PR_NUMBER (the CLI push reads it)', () => {
+  assert.match(
+    step('Run doctor'),
+    /^\s+GITHUB_PR_NUMBER: \$\{\{ github\.event\.pull_request\.number \}\}$/m,
+  );
+});
